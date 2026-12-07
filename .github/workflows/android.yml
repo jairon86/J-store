@@ -33,16 +33,17 @@ jobs:
               raise SystemExit("Could not find app/build.gradle after extracting the project")
           path = candidates[0]
           source = path.read_text()
+          source = source.replace('android {\\n    buildFeatures { buildConfig true }', 'android {')
           if 'buildConfig true' not in source:
-              source = source.replace('android {', 'android {\\n    buildFeatures { buildConfig true }', 1)
-              path.write_text(source)
+              source = source.replace('android {', 'android {\n    buildFeatures { buildConfig true }', 1)
+          path.write_text(source)
           print(f"Enabled BuildConfig in {path}")
           PY
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: gradle -p JStore assembleDebug
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: J-Store-debug-apk
-          path: '**/build/outputs/apk/debug/app-debug.apk'
+          path: JStore/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
