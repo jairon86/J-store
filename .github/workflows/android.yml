@@ -29,35 +29,58 @@ jobs:
           gradle-version: '8.9'
 
       - name: Extract J Store source
-        run: unzip -oq JStore_GitHub_Ready.zip -d .
+        run: |
+          test -f JStore_GitHub_Ready.zip
+          unzip -oq JStore_GitHub_Ready.zip -d extracted
+          echo "Extracted project files:"
+          find extracted -maxdepth 4 -type f \( -name settings.gradle -o -name settings.gradle.kts -o -name build.gradle -o -name app.gradle \) -print
 
-      - name: Enable Android BuildConfig
+      - name: Configure Android project
         shell: bash
         run: |
-          python3 - <<'PY'
+          set -euo pipefail
+          SETTINGS="$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::No settings.gradle found inside the uploaded ZIP"
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          APP_GRADLE="$(find "$PROJECT_DIR" -path '*/app/build.gradle' -print -quit)"
+          if [ -z "$APP_GRADLE" ]; then
+            echo "::error::No app/build.gradle found under $PROJECT_DIR"
+            exit 1
+          fi
+          python3 - "$APP_GRADLE" <<'PY'
           from pathlib import Path
-          candidates = list(Path('.').glob('**/app/build.gradle'))
-          if not candidates:
-              raise SystemExit("Could not find app/build.gradle after extracting the project")
-          path = candidates[0]
+          import sys
+          path = Path(sys.argv[1])
           source = path.read_text()
           if 'buildConfig true' not in source:
-              source = source.replace('android {', 'android {\\n    buildFeatures { buildConfig true }', 1)
-          path.write_text(source)
-          print(f"BuildConfig enabled in {path}")
-
-          roots = [p for p in Path('.').glob('**/settings.gradle*') if 'build' not in p.parts]
-          if not roots:
-              raise SystemExit("Could not find the Gradle settings.gradle file")
-          print(f"Gradle project root: {roots[0].parent}")
+              marker = 'android {'
+              if marker not in source:
+                  raise SystemExit(f"Cannot find android {{ }} block in {path}")
+              source = source.replace(marker, marker + '\\n    buildFeatures {\\n        buildConfig true\\n    }', 1)
+              path.write_text(source)
+          print(f"BuildConfig enabled: {path}")
           PY
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Gradle root: $PROJECT_DIR"
 
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
+          APK="$(find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/debug/app-debug.apk' -print -quit)"
+          if [ -z "$APK" ]; then
+            echo "::error::Gradle finished but app-debug.apk was not produced"
+            exit 1
+          fi
+          cp "$APK" "$GITHUB_WORKSPACE/app-debug.apk"
+          ls -lh "$GITHUB_WORKSPACE/app-debug.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: J-Store-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app-debug.apk
           if-no-files-found: error
